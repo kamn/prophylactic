@@ -1,0 +1,32 @@
+/// Guards for `std.sys.Process`.
+namespace prophylactic
+
+/// Runs only `programs`, each named exactly as here: `/usr/bin/git` doesn't allow `git`. Prefer full paths, since
+/// a bare name is looked up in `PATH`.
+///
+/// Each program gets exactly `env` (`KEY=VALUE`) and not what the caller or this process has, so no secret and no
+/// `LD_PRELOAD` gets in. It is not limited in any other way: a shell on this list can do everything.
+pub layer Programs(programs: Vec<str>, env: Vec<str>): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !programs.contains(cmd.program) || cmd.raw_win_args is .Some { fail refused(cmd.program) }
+        let own: std.sys.Command = cmd.clone()
+        own.env = .Some(env.clone())
+        std.sys.Process.run_status(own)?
+    }
+    fn self_path() -> str fails { std.sys.IoError } { std.sys.Process.self_path()? }
+    fn pid() -> u32 { std.sys.Process.pid() }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.EPERM } }
+    fn ignore_sigpipe() { std.sys.Process.ignore_sigpipe() }
+    fn exit(code: u8) { std.sys.Process.exit(code) }
+}
+
+/// Runs nothing, and can't end or signal a process.
+pub layer NoPrograms: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } { fail refused(cmd.program) }
+    fn self_path() -> str fails { std.sys.IoError } { fail refused("") }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.EPERM } }
+    fn ignore_sigpipe() { }
+    /// Can't fail and doesn't end the process either: the caller goes on.
+    fn exit(_code: u8) { }
+}

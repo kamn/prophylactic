@@ -1,0 +1,6 @@
+/// Layers that narrow the standard services before other code gets them.
+namespace prophylactic
+
+/// Files can be read, and that is all: no writes, no environment, no network, no programs.
+/// To take the files away as well, or to allow more, list the layers yourself.
+pub bundle Locked = { ReadOnly, NoEnv, NoNet, NoUnix, NoPrograms }

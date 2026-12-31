@@ -1,0 +1,123 @@
+namespace prophylactic
+
+test "Vars: only the named variables" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        std.sys.Env.Test.set("TOKEN", "t")
+        std.sys.Env.Test.push_arg("go")
+        provide { Vars(["HOME", "UNSET"]) } {
+            assert std.sys.Env.var("HOME") == .Some("/h")
+            assert std.sys.Env.var("TOKEN") is .None
+            assert std.sys.Env.var_bytes("TOKEN") is .None
+            assert std.sys.Env.vars() == [("HOME", "/h")]
+            assert std.sys.Env.arg(0) == .Some("go")
+            assert denied(try std.sys.Env.hostname())
+        }
+        provide { NoEnv } {
+            assert std.sys.Env.var("HOME") is .None
+            assert std.sys.Env.vars().is_empty()
+            assert std.sys.Env.arg(0) is .None
+        }
+    }
+}
+
+/// Shows in its output which variables the program got.
+priv layer Echo: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let env: str = if cmd.env is .Some(all) { std.text.join(all, ",") } else { "inherited" }
+        std.sys.Output { status: .Code { code: 0 }, stdout: "${cmd.program} $env", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/me" }
+    fn pid() -> u32 { 7 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { }
+    fn ignore_sigpipe() { }
+    fn exit(_code: u8) { }
+}
+
+test "Programs: only the listed ones, with only the given variables" {
+    provide { Echo } {
+        provide { Programs(["/bin/ls"], ["LANG=C"]) } {
+            let ls: std.sys.Command = std.sys.command("/bin/ls")
+            assert std.sys.Process.run_status(ls)?.stdout == "/bin/ls LANG=C"
+            ls.env = .Some(["LD_PRELOAD=/work/evil.so"])
+            assert std.sys.Process.run_status(ls)?.stdout == "/bin/ls LANG=C"
+            for p in ["ls", "/bin/sh", "/bin/../bin/ls", "/bin/ls ", ""] { assert denied(try std.sys.Process.run_status(std.sys.command(p))) }
+            assert (try std.sys.Process.kill(1, 9)) is .Err
+        }
+        provide { NoPrograms } {
+            assert denied(try std.sys.Process.run_status(std.sys.command("/bin/ls")))
+            assert (try std.sys.Process.kill(1, 0)) is .Err
+        }
+    }
+}
+
+test "Programs: a real program, and the shortcuts of std around the layer are closed" {
+    provide { std.sys.SystemProcess } {
+        provide { Programs(["/usr/bin/env"], ["A=1"]) } {
+            assert std.sys.Process.run_status(std.sys.command("/usr/bin/env"))?.stdout == "A=1\n"
+            assert denied(try std.sys.Process.run_status(std.sys.command("/bin/sh")))
+            assert !std.sys.allows_native_spawn()
+        }
+    }
+}
+
+/// Connects anywhere, without a network.
+priv fn refused_to(a: str) -> bool needs { std.sys.Net } fails { std.Malformed } {
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.parse(a)?
+    try {
+        std.sys.Net.close(std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 0, nsec: 200_000_000 }))?)?
+        false
+    } catch { std.sys.IoError { kind, .. } => kind is .Denied }
+}
+
+test "Sites: a real connection to an allowed name, and to nothing else" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        std.sys.DnsTable.set("good.test", ["127.0.0.1"])
+        std.sys.DnsTable.set("evil.test", ["127.0.0.2"])
+        let server: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move server)
+        let port: u16 = std.sys.Net.local_port(server)?
+        provide { Sites([site("Good.test", port)]) } {
+            // not before its name was looked up
+            assert refused_to("127.0.0.1:$port")?
+            assert std.sys.Dns.resolve("good.TEST")? == ["127.0.0.1"]
+            assert !refused_to("127.0.0.1:$port")?
+            let other: u16 = if port == 1 { 2 } else { 1 }
+            assert refused_to("127.0.0.1:$other")?
+            assert (try std.sys.Dns.resolve("evil.test")) is .Err
+            assert refused_to("127.0.0.2:$port")?
+            assert denied(try { std.sys.Net.close(std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?)? })
+        }
+        // an address needs no name
+        provide { Sites([site("127.0.0.1", port)]) } {
+            assert !refused_to("127.0.0.1:$port")?
+            assert refused_to("127.0.0.2:$port")?
+            let fd: std.os.Fd = std.sys.Net.socket(.V4, .Datagram)?
+            defer std.sys.Net.close_quiet(move fd)
+            assert denied(try std.sys.Net.send_to(fd, std.sys.SocketAddr.parse("127.0.0.2:9")?, "x"))
+            assert denied(try std.sys.Net.connect_fd(fd, std.sys.SocketAddr.parse("127.0.0.2:9")?))
+        }
+        provide { NoNet } {
+            assert refused_to("127.0.0.1:$port")?
+            assert (try std.sys.Dns.resolve("good.test")) is .Err
+        }
+    }
+}
+
+priv fn guest() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Process } fails { std.Malformed } {
+    (std.sys.Fs.read_text("/work/a") ?? "") == "hi"
+        && denied(try std.sys.Fs.write("/work/a", b("no")))
+        && std.sys.Env.var("TOKEN") is .None
+        && refused_to("127.0.0.1:80")?
+        && (try std.sys.Dns.resolve("good.test")) is .Err
+        && denied(try { std.sys.Net.close(std.sys.Unix.connect("/var/run/docker.sock")?)? })
+        && denied(try std.sys.Process.run_status(std.sys.command("/bin/ls")))
+}
+
+test "Locked: all of it with one name" {
+    provide { std.sys.MemFs(), std.sys.Env.Test } {
+        std.sys.Env.Test.set("TOKEN", "t")
+        fill()?
+        provide { Locked } { assert guest()? }
+    }
+}

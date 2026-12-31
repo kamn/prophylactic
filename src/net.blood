@@ -1,0 +1,132 @@
+/// Guards for `std.sys.Net`, `std.sys.Dns` and `std.sys.Unix`.
+namespace prophylactic
+
+/// One place on the network: a host name or IP address, and a port.
+@derive(Eq, Show)
+pub struct Site { pub host: str, pub port: u16 }
+
+pub fn site(host: str, port: u16) -> Site { Site { host: host.clone(), port } }
+
+/// Without a zone, which is no part of a `Site`.
+priv fn plain(addr: std.sys.SocketAddr) -> std.sys.SocketAddr { std.sys.SocketAddr.from_ip(addr.ip(), addr.port()) }
+
+priv fn same_host(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+
+priv fn allowed(sites: Vec<Site>, seen: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>>, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
+    let want: std.sys.SocketAddr = plain(addr)
+    for s in sites {
+        if (try std.sys.SocketAddr.parse_ip(s.host, s.port)) is .Ok(own) { if own == want { return } }
+    }
+    let known: bool = std.sync.Shared.with_mutex(seen, |mut all: Vec<std.sys.SocketAddr>| -> bool { all.contains(want) })
+    if !known { fail refused(addr.text()) }
+}
+
+/// Connects only to `sites`, and accepts nothing from outside.
+///
+/// An address behind a host name is allowed once that name was looked up through this layer, with the port of its
+/// `Site`. Other names look like they don't exist. Whoever controls the name decides which address that is.
+pub layer Sites(sites: Vec<Site>): std.sys.Net, std.sys.Dns needs { std.sys.Net, std.sys.Dns } {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<std.sys.SocketAddr>>> = std.sync.Shared.new_mutex<Vec<std.sys.SocketAddr>>([])
+
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
+        let ports: Vec<u16> = [s.port for s in sites if same_host(s.host, host)]
+        if ports.is_empty() { fail std.sys.DnsError.NotFound { host: host.clone() } }
+        let ips: Vec<str> = std.sys.Dns.resolve(host)?
+        for ip in ips {
+            for port in ports {
+                if (try std.sys.SocketAddr.parse_ip(ip, port)) is .Ok(addr) {
+                    std.sync.Shared.with_mutex(seen, |mut all: Vec<std.sys.SocketAddr>| { if !all.contains(addr) { all.push(addr) } })
+                }
+            }
+        }
+        ips
+    }
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        allowed(sites, seen, addr)?
+        std.sys.Net.connect(addr, timeout)?
+    }
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
+        allowed(sites, seen, addr)?
+        std.sys.Net.connect_start(addr)?
+    }
+    fn connect_fd(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
+        allowed(sites, seen, addr)?
+        std.sys.Net.connect_fd(fd, addr)?
+    }
+    fn send_to(fd: std.os.Fd, addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        allowed(sites, seen, addr)?
+        std.sys.Net.send_to(fd, addr, bytes)?
+    }
+    fn connect_finish(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.connect_finish(fd)? }
+    fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } { std.sys.Net.set_nonblocking(fd, on)? }
+    fn local_port(fd: std.os.Fd) -> u16 fails { std.sys.IoError } { std.sys.Net.local_port(fd)? }
+    fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { std.sys.Net.send(fd, bytes)? }
+    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, start: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.send_from(fd, tx, start)? }
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_vectored2(fd, a, b)? }
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.recv_upto(fd, mut into, max_bytes)? }
+    fn readable(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Net.readable(fd)? }
+    fn shutdown_write(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.shutdown_write(fd)? }
+    fn recv_from(fd: std.os.Fd, mut into: std.bytes.Bytes, max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } { std.sys.Net.recv_from(fd, mut into, max)? }
+    fn set_v6_only(fd: std.os.Fd, on: bool) fails { std.sys.IoError } { std.sys.Net.set_v6_only(fd, on)? }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.close(move fd)? }
+    fn socket(family: std.sys.IpFamily, kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.socket(family, kind)? }
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn accept(_fd: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn accept_nonblocking(_fd: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn bind(_fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } { fail refused("") }
+    fn join_multicast_v4(_fd: std.os.Fd, _multiaddr: std.sys.Ipv4Addr, _interface: std.sys.Ipv4Addr) fails { std.sys.IoError } { fail refused("") }
+    fn set_mark(_fd: std.os.Fd, _mark: u32) fails { std.sys.IoError } { fail refused("") }
+    fn set_broadcast(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } { fail refused("") }
+    fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> fails { std.sys.IoError } { .None }
+    /// Std has shortcuts that use the descriptor directly. Without this, they go through the layer.
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+    fn local_addrs() -> Vec<std.sys.Ipv4Addr> fails { std.sys.IoError } { fail refused("") }
+}
+
+/// No network and no names.
+pub layer NoNet: std.sys.Net, std.sys.Dns {
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } { fail std.sys.DnsError.NotFound { host: host.clone() } }
+    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn connect_start(_addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { fail refused("") }
+    fn connect_fd(_fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } { fail refused("") }
+    fn send_to(_fd: std.os.Fd, _addr: std.sys.SocketAddr, _bytes: [u8]) -> u64 fails { std.sys.IoError } { fail refused("") }
+    fn connect_finish(_fd: std.os.Fd) fails { std.sys.IoError } { fail refused("") }
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } { fail refused("") }
+    fn local_port(_fd: std.os.Fd) -> u16 fails { std.sys.IoError } { fail refused("") }
+    fn send(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail refused("") }
+    fn send_from(_fd: std.os.Fd, _tx: std.bytes.Bytes, _start: u64) -> u64 fails { std.sys.IoError } { fail refused("") }
+    fn send_vectored2(_fd: std.os.Fd, _a: [u8], _b: [u8]) -> u64 fails { std.sys.IoError } { fail refused("") }
+    fn recv_upto(_fd: std.os.Fd, mut _into: std.bytes.Bytes, _max_bytes: u64) -> u64 fails { std.sys.IoError } { fail refused("") }
+    fn readable(_fd: std.os.Fd) -> u64 fails { std.sys.IoError } { fail refused("") }
+    fn shutdown_write(_fd: std.os.Fd) fails { std.sys.IoError } { fail refused("") }
+    fn recv_from(_fd: std.os.Fd, mut _into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } { fail refused("") }
+    fn set_v6_only(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } { fail refused("") }
+    fn socket(_family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn accept(_fd: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn accept_nonblocking(_fd: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn bind(_fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } { fail refused("") }
+    fn join_multicast_v4(_fd: std.os.Fd, _multiaddr: std.sys.Ipv4Addr, _interface: std.sys.Ipv4Addr) fails { std.sys.IoError } { fail refused("") }
+    fn set_mark(_fd: std.os.Fd, _mark: u32) fails { std.sys.IoError } { fail refused("") }
+    fn set_broadcast(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } { fail refused("") }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        // there is no real descriptor to close
+        let _ = std.os.into_raw(move fd)
+        fail refused("")
+    }
+    fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> fails { std.sys.IoError } { .None }
+    /// Std has shortcuts that use the descriptor directly. Without this, they go through the layer.
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+    fn local_addrs() -> Vec<std.sys.Ipv4Addr> fails { std.sys.IoError } { fail refused("") }
+}
+
+/// No Unix sockets. Through one, a program such as Docker would do whatever it is asked.
+pub layer NoUnix: std.sys.Unix {
+    fn listen(_path: str, _backlog: i32) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn listen_with_mode(_path: str, _backlog: i32, _mode: u32) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn connect(_path: str) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn accept(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail refused("") }
+    fn peer(_fd: std.os.Fd) -> std.os.UnixPeer fails { std.sys.IoError } { fail refused("") }
+    fn pair() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail refused("") }
+    fn pair_nonblocking() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail refused("") }
+}
