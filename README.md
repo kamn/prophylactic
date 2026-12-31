@@ -70,13 +70,17 @@ Checked with Blood 0.0.28, by trying it:
 
 For hostile programs, use a sandbox of the operating system as well.
 
-## Develop
+## Test it yourself
+
+It is a library, so there is nothing to build or release. With [Blood](https://blood-lang.org) 0.0.28:
 
 ```sh
+git clone https://github.com/kamn/prophylactic && cd prophylactic
 blood check && blood test && blood lint
 ```
 
-Tested on Linux and macOS with each push. Not on Windows: its special paths deserve a look first.
+On Linux, install `clang`, `lld` and `musl-dev` first. GitHub runs the same three commands on one Linux machine with each push.
+Version 0.0.1 also passed on a Mac and on Linux for ARM. Nobody has tried Windows: its special paths deserve a look first.
 
 ## Others
 

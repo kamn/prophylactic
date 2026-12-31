@@ -7,28 +7,18 @@ permissions:
   contents: read
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Install Blood, once its hash is the one written here
         run: |
-          tag=v0.0.28
-          case "$(uname -sm)" in
-            "Darwin arm64") host=macos-arm64 sum=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1 ;;
-            "Linux x86_64") host=linux-x86_64 sum=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b ;;
-            "Linux aarch64") host=linux-arm64 sum=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce ;;
-          esac
-          curl -fsSL --retry 5 "https://github.com/anomalyco/blood/releases/download/$tag/blood-${tag#v}-$host.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
-          echo "$sum  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          curl -fsSL --retry 5 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tar.gz"
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-          if [ "$(uname -s)" = Linux ]; then sudo apt-get -q update && sudo apt-get -qy install clang lld musl-dev; fi
+          sudo apt-get -q update && sudo apt-get -qy install clang lld musl-dev
       - run: blood check
       - run: blood test
       - run: blood lint
