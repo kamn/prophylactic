@@ -82,6 +82,11 @@ blood check && blood test && blood lint
 On Linux, install `clang`, `lld` and `musl-dev` first. GitHub runs the same three commands on one Linux machine with each push.
 Version 0.0.1 also passed on a Mac and on Linux for ARM. Nobody has tried Windows: its special paths deserve a look first.
 
+## The hope
+
+We hope that this can become part of Blood itself one day: guards for the standard services in `std`, and a derive like `Wrap` for everyone's own.
+Until then it is a separate library. This is our wish, not a plan of the Blood team.
+
 ## Others
 
 `ReadOnly` follows the layers inside [bloodlet](https://github.com/codeatspeed/bloodlet) and
