@@ -3,8 +3,8 @@
 Protection for when you run code you don't fully trust. `prophylactic` has Blood layers that narrow `Fs`, `Env`, `Net`, `Dns`, `Unix` and `Process`, so
 the code you call gets only what you allow. That code needs no change: it still asks for `needs { std.sys.Fs }`.
 
-> **Want this in Blood itself?** So do we. We hope that this can be merged into the language one day. Until then it is a separate library, and this
-> is our wish, not a plan of the Blood team. If you want it too, please upvote these tickets, and comment if you have a use for it:
+> **Want this in Blood itself?** So do I. I hope that this can be merged into the language one day. Until then it is a separate library, and this
+> is my wish, not a plan of the Blood team. If you want it too, please upvote these tickets, and comment if you have a use for it:
 >
 > - [#4311](https://github.com/anomalyco/blood/issues/4311): layers that limit files to a list, and the web client to listed hosts
 > - [#13121](https://github.com/anomalyco/blood/issues/13121): file access that is limited to one folder
