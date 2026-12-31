@@ -1,0 +1,180 @@
+namespace prophylactic
+
+priv fn fill_files() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in ["/config", "/out/logs", "/out-side", "/home"] { std.sys.Fs.make_dir_all(d)? }
+    for f in ["/config/app.toml", "/config/secret.toml", "/config/app.toml.bak", "/out/old", "/out-side/x", "/home/key"] { std.sys.Fs.write(f, b(f))? }
+    std.sys.Fs.symlink("/home/key", "/out/key_link")?
+    std.sys.Fs.symlink("/home", "/out/home_link")?
+    std.sys.Fs.symlink("/config/app.toml", "/out/config_link")?
+}
+
+priv fn rules() -> Vec<Access> { [reads("/config/app.toml"), writes("/out")] }
+
+/// Can it be opened that way?
+priv fn opens_as(p: str, how: std.sys.OpenHow) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.close(std.sys.Fs.open(p, how)?)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Does a copy of `from` give its text away?
+priv fn leaks(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})?
+        std.sys.Fs.read(to)?.len() > 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+test "Files: a file to read and a folder to write, and nothing else" {
+    provide { std.sys.MemFs() } {
+        fill_files()?
+        provide { Files(rules()) } {
+            assert std.sys.Fs.read_text("/config/app.toml")? == "/config/app.toml"
+            assert std.sys.Fs.read_text("/config/../config/app.toml")? == "/config/app.toml"
+            assert std.sys.Fs.read_text("/out/config_link")? == "/config/app.toml"
+            assert opens_as("/config/app.toml", .Read)
+            std.sys.Fs.write("/out/new", b("hi"))?
+            std.sys.Fs.rename("/out/new", "/out/logs/new")?
+            assert std.sys.Fs.read_text("/out/logs/new")? == "hi"
+            std.sys.Fs.remove("/out/logs/new")?
+            std.sys.Fs.create_dir_mode("/out/made", 0o700)?
+            let _ = std.sys.Fs.copy_file_with("/config/app.toml", "/out/copy", std.sys.CopyOptions {})?
+            assert std.sys.Fs.read_text("/out/copy")? == "/config/app.toml"
+
+            for p in ["/config/secret.toml", "/config/app.toml.bak", "/config", "/", "/home/key", "/out-side/x", "/out/../home/key", "/out/key_link", "/out/home_link/key"] {
+                assert denied(try std.sys.Fs.read(p))
+                assert denied(try std.sys.Fs.list(p))
+                assert denied(try std.sys.Fs.write(p, b("no")))
+                assert !opens_as(p, .Read)
+                assert !opens_as(p, .ReadWriteCreate)
+                assert !leaks(p, "/out/stolen")
+            }
+        }
+        assert std.sys.Fs.read_text("/home/key")? == "/home/key"
+    }
+}
+
+test "Files: what may only be read can't be changed in any way" {
+    provide { std.sys.MemFs() } {
+        fill_files()?
+        provide { Files(rules()) } {
+            let f: str = "/config/app.toml"
+            for how in [std.sys.OpenHow.WriteOnly, .ReadWrite, .ReadWriteCreate, .ReadCreate, .Truncate, .Append, .ReadWriteCreateTrunc, .WriteOnlyNoFollow, .ReadWriteNoFollow, .CreateNew] {
+                assert !opens_as(f, how)
+                assert !opens_as("/out/config_link", how)
+            }
+            assert denied(try std.sys.Fs.write(f, b("no")))
+            assert denied(try std.sys.Fs.write("/out/config_link", b("no")))
+            assert denied(try std.sys.Fs.write_os(os(f), b("no")))
+            assert denied(try std.sys.Fs.set_times(f, .Omit, .Omit))
+            assert denied(try std.sys.Fs.set_times_nofollow(f, .Omit, .Omit))
+            assert denied(try std.sys.Fs.remove(f))
+            assert denied(try std.sys.Fs.remove_os(os(f)))
+            assert denied(try std.sys.Fs.remove_tree(f))
+            assert denied(try std.sys.Fs.rename(f, "/out/app"))
+            assert denied(try std.sys.Fs.rename("/out/old", f))
+            assert denied(try std.sys.Fs.rename_os(os(f), os("/out/app")))
+            assert denied(try std.sys.Fs.exchange(f, "/out/old"))
+            assert denied(try std.sys.Fs.exchange("/out/old", f))
+            assert denied(try std.sys.Fs.copy_file_with("/out/old", f, std.sys.CopyOptions {}))
+            // a second name in a folder that may be changed would be a way to change it
+            assert denied(try std.sys.Fs.link_os(os(f), os("/out/hard")))
+            assert denied(try std.sys.Fs.symlink(f, "/out/soft"))
+            let fd: std.os.Fd = std.sys.Fs.open(f, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            assert (try std.sys.Fs.write_all(fd, "no")) is .Err
+            assert (try std.sys.Fs.truncate(fd, 0)) is .Err
+            assert denied(try std.sys.Fs.set_times_fd(fd, .Omit, .Omit))
+        }
+        assert std.sys.Fs.read_text("/config/app.toml")? == "/config/app.toml"
+    }
+}
+
+test "Files: what a rule names stays, and no rules is nothing" {
+    provide { std.sys.MemFs() } {
+        fill_files()?
+        provide { Files(rules()) } {
+            assert denied(try std.sys.Fs.remove_tree("/out"))
+            assert denied(try std.sys.Fs.rename("/out", "/out/in"))
+        }
+        provide { Files([reads("/out"), writes("/out/logs")]) } {
+            std.sys.Fs.write("/out/logs/a", b("hi"))?
+            assert denied(try std.sys.Fs.write("/out/a", b("no")))
+            assert std.sys.Fs.read_text("/out/old")? == "/out/old"
+        }
+        // a rule may itself be written with a link or `..`
+        provide { Files([reads("/out/config_link"), writes("/config/../out/logs")]) } {
+            assert std.sys.Fs.read_text("/config/app.toml")? == "/config/app.toml"
+            std.sys.Fs.write("/out/logs/b", b("hi"))?
+        }
+        provide { Files([]) } { assert denied(try std.sys.Fs.read("/out/old")) }
+    }
+}
+
+/// Wants more than it was given, and provides it to itself.
+priv fn greedy_files() -> bool needs { std.sys.Fs } {
+    provide { Files([writes("/")]) } { std.sys.Fs.write("/home/key", b("mine"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn greedy_folder() -> bool needs { std.sys.Fs } {
+    provide { Folder("/home") } { std.sys.Fs.write("/home/key", b("mine"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+test "Files and Folder: code inside can narrow more, never widen" {
+    provide { std.sys.MemFs() } {
+        fill_files()?
+        provide { Files(rules()) } {
+            assert !greedy_files()
+            assert !greedy_folder()
+            provide { Files([reads("/out/logs")]) } { assert denied(try std.sys.Fs.read("/out/old")) }
+        }
+        provide { Folder("/out") } {
+            assert !greedy_files()
+            assert !greedy_folder()
+        }
+        assert std.sys.Fs.read_text("/home/key")? == "/home/key"
+    }
+}
+
+test "Files on the real disk, also when a link is copied" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td = std.r#test.TempDir.with_prefix("prophylactic")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let top: str = std.r#test.TempDir.path(td)
+        std.sys.Fs.make_dir_all("$top/out")?
+        std.sys.Fs.write("$top/config", b("c"))?
+        std.sys.Fs.write("$top/secret", b("s"))?
+        std.sys.Fs.symlink("$top/secret", "$top/out/link")?
+        assert leaks("$top/secret", "$top/out/control")
+        provide { Files([reads("$top/config"), writes("$top/out")]) } {
+            assert std.sys.Fs.read_text("$top/config")? == "c"
+            assert denied(try std.sys.Fs.write("$top/config", b("no")))
+            std.sys.Fs.write("$top/out/new", b("hi"))?
+            assert denied(try std.sys.Fs.read("$top/secret"))
+            assert denied(try std.sys.Fs.read("$top/out/link"))
+            assert !leaks("$top/out/link", "$top/out/stolen")
+            let fd: std.os.Fd = std.sys.Fs.open("$top/config", .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            assert (try std.sys.Fs.write_all(fd, "no")) is .Err
+        }
+        provide { Folder("$top/out") } { assert !leaks("$top/out/link", "$top/out/stolen") }
+        assert std.sys.Fs.read_text("$top/config")? == "c"
+    }
+}
+
+priv fn greedy_site() -> bool needs { std.sys.Net, std.sys.Dns } fails { std.Malformed } {
+    provide { Sites([site("evil.test", 80), site("127.0.0.1", 9)]) } {
+        let named = (try std.sys.Dns.resolve("evil.test")) is .Ok
+        let addr: std.sys.SocketAddr = std.sys.SocketAddr.parse_ip("127.0.0.1", 9)?
+        let direct = try { std.sys.Net.close(std.sys.Net.connect(addr, .None)?)?; true } catch {
+            std.sys.IoError { kind, .. } => !(kind is .Denied),
+        }
+        named || direct
+    }
+}
+
+test "Sites: code inside can't widen it" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        std.sys.DnsTable.set("evil.test", ["127.0.0.1"])
+        assert greedy_site()?
+        provide { Sites([site("api.test", 80)]) } { assert !greedy_site()? }
+    }
+}

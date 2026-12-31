@@ -11,7 +11,7 @@ the code you call gets only what you allow. That code needs no change: it still 
 > - [#6741](https://github.com/anomalyco/blood/issues/6741): safe opening inside a folder, which would close the race in `Folder`
 > - [#4859](https://github.com/anomalyco/blood/issues/4859): a workspace package without `caps` gets everything
 
-**Version 0.0.1, on a pre-alpha language.** Nobody but its author has reviewed it.
+**Version 0.0.2, on a pre-alpha language.** Nobody but its author has reviewed it.
 
 > **Warning: there are ways around it.**
 >
@@ -38,6 +38,7 @@ provide { prophylactic.Locked } { plugin.run()? }
 | Layer | Allows |
 |---|---|
 | `Folder(root)` | files in `root`, not through `..` or links that lead out |
+| `Files(rules)` | what the rules name: `reads(path)` or `writes(path)`, for files and folders |
 | `ReadOnly` | reading files, changing none |
 | `Vars(names)` | these environment variables, and the arguments |
 | `Sites(sites)` | connections to these hosts and ports, none from outside |
@@ -63,7 +64,7 @@ provide { Bank, prophylactic.Only(["Payments.balance"]), Payments.Guarded } { pl
 ## Install
 
 ```sh
-blood pkg add github:kamn/prophylactic@v0.0.1 --caps Fs,Net,Process,Env
+blood pkg add github:kamn/prophylactic@v0.0.2 --caps Fs,Net,Process,Env
 ```
 
 The layers of a service need its capability, also when you don't use them all.
@@ -87,9 +88,9 @@ Checked with Blood 0.0.28, by trying it:
   }
   ```
 
-  Tried with `http.ClientFetch`: a redirect to another name, port or address was refused. With the client outside of `Sites`, nothing was.
+  Tried with `http.ClientFetch` and `http.Client.Reactor`, which `Live` uses: a redirect to another name, port or address was refused. With the client outside of `Sites`, nothing was.
 - **Services not in the table.** If the code needs `std.sys.Tty` or `std.sys.Signals`, for example, it gets what you have.
-- **Races.** `Folder` checks a path and then uses it. Another process can swap a folder for a link in between.
+- **Races.** `Folder` and `Files` check a path and then use it. Another process can swap a folder for a link in between.
 - **Allowed programs.** `Programs(["/bin/sh"], [])` allows everything. The files and network of a program are not limited.
 - **Descriptors** that you opened before and pass on.
 

@@ -1,0 +1,162 @@
+/// A guard for `std.sys.Fs` with a list of rules.
+namespace prophylactic
+
+/// A file, or a folder with all that is in it, and whether it may be changed.
+@derive(Eq, Show)
+pub struct Access { pub path: str, pub write: bool }
+
+pub fn reads(path: str) -> Access { Access { path: path.clone(), write: false } }
+
+/// Reading as well.
+pub fn writes(path: str) -> Access { Access { path: path.clone(), write: true } }
+
+priv fn permit(rules: Vec<Access>, move real: str, asked: str, write: bool) -> str fails { std.sys.IoError } {
+    for r in rules {
+        if (r.write || !write) && (real == r.path || std.path.is_under_in(std.path.host_flavor(), real, r.path)) { return real }
+    }
+    fail refused(asked)
+}
+
+priv fn leads(rules: Vec<Access>, path: str, write: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } { permit(rules, follow(path)?, path, write)? }
+
+priv fn at(rules: Vec<Access>, path: str, write: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } { permit(rules, place(path)?, path, write)? }
+
+/// To rename or remove: not what a rule names, only what is below it.
+priv fn below(rules: Vec<Access>, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real: str = at(rules, path, true)?
+    if rules.any(|r| r.path == real) { fail refused(path) }
+    real
+}
+
+priv fn opens(rules: Vec<Access>, path: str, how: std.sys.OpenHow) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let write: bool = !only_reads(how)
+    if sees_link(how) { at(rules, path, write)? } else { leads(rules, path, write)? }
+}
+
+priv fn real_rules(allow: Vec<Access>) -> Vec<Access> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Access> = []
+    for a in allow { out.push(Access { path: std.sys.Fs.resolve(a.path)?, write: a.write }) }
+    out
+}
+
+/// Only what `allow` names, for example `Files([reads("config/app.toml"), writes("out")])`.
+///
+/// If two rules name the same place, the wider one counts. What a rule names can't itself be renamed or removed.
+/// Links and `..` are as in `Folder`, and so is its warning about other processes.
+pub layer Files(allow: Vec<Access>): std.sys.Fs needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rules: Vec<Access> = real_rules(allow)?
+
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sys.Fs.open(opens(rules, path, how)?, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(opens(rules, utf8(path)?, how)?), how, mode)?
+    }
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } { std.sys.Fs.lock(fd, how)? }
+    fn resolve(path: str) -> str fails { std.sys.IoError } { leads(rules, path, false)? }
+    fn temp_seed(leaf: str) -> (i32, u64) { std.sys.Fs.temp_seed(leaf) }
+    /// Std has shortcuts that use the descriptor directly. Without this, they go through the layer.
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        std.sys.Fs.read(leads(rules, path, false)?)?
+    }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        std.sys.Fs.read_into(leads(rules, path, false)?, mut into)?
+    }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        std.sys.Fs.read_text(leads(rules, path, false)?)?
+    }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        std.sys.Fs.list(leads(rules, path, false)?)?
+    }
+    fn list_lossless(path: str) -> std.os.DirListing fails { std.sys.IoError } {
+        std.sys.Fs.list_lossless(leads(rules, path, false)?)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat(at(rules, path, false)?)?
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        std.sys.Fs.exists(at(rules, path, false)?)?
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        std.sys.Fs.read_link(at(rules, path, false)?)?
+    }
+    fn read_into_os(path: std.path.OsPath, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        std.sys.Fs.read_into_os(std.path.OsPath.from_str(leads(rules, utf8(path)?, false)?), mut into)?
+    }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat_os(std.path.OsPath.from_str(at(rules, utf8(path)?, false)?))?
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(leads(rules, utf8(path)?, false)?))?
+    }
+    fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } {
+        std.sys.Fs.exists_os(std.path.OsPath.from_str(at(rules, utf8(path)?, false)?))?
+    }
+    fn mmap_ro_os(path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } {
+        std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(leads(rules, utf8(path)?, false)?))?
+    }
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        std.sys.Fs.write(leads(rules, path, true)?, bytes)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(leads(rules, path, true)?)?
+    }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        std.sys.Fs.create_dir_mode(at(rules, path, true)?, mode)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        std.sys.Fs.remove(below(rules, path)?)?
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        std.sys.Fs.remove_tree(below(rules, path)?)?
+    }
+    fn set_times(path: str, atime: std.sys.FileTime, mtime: std.sys.FileTime) fails { std.sys.IoError } {
+        std.sys.Fs.set_times(leads(rules, path, true)?, atime, mtime)?
+    }
+    fn set_times_nofollow(path: str, atime: std.sys.FileTime, mtime: std.sys.FileTime) fails { std.sys.IoError } {
+        std.sys.Fs.set_times_nofollow(at(rules, path, true)?, atime, mtime)?
+    }
+    fn write_os(path: std.path.OsPath, bytes: Vec<u8>) fails { std.sys.IoError } {
+        std.sys.Fs.write_os(std.path.OsPath.from_str(leads(rules, utf8(path)?, true)?), bytes)?
+    }
+    fn create_dir_mode_os(path: std.path.OsPath, mode: u32) fails { std.sys.IoError } {
+        std.sys.Fs.create_dir_mode_os(std.path.OsPath.from_str(at(rules, utf8(path)?, true)?), mode)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.remove_os(std.path.OsPath.from_str(below(rules, utf8(path)?)?))?
+    }
+    fn sync_dir_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(leads(rules, utf8(path)?, true)?))?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(below(rules, from)?, below(rules, to)?)?
+    }
+    fn exchange(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.exchange(below(rules, from)?, below(rules, to)?)?
+    }
+    fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.copy_file_with(at(rules, from, false)?, at(rules, to, true)?, opts)?
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.rename_os(std.path.OsPath.from_str(below(rules, utf8(from)?)?), std.path.OsPath.from_str(below(rules, utf8(to)?)?))?
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(below(rules, utf8(from)?)?), std.path.OsPath.from_str(below(rules, utf8(to)?)?))?
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_fd(fd)? }
+    fn read_some(fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_some(fd, mut into)? }
+    fn read_some_max(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_some_max(fd, mut into, max_bytes)? }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_at(fd, at, len, mut into)? }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Fs.size(fd)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { std.sys.Fs.sync(fd, how)? }
+    fn mmap_ro_fd(fd: std.os.Fd) -> std.ReadMap fails { std.sys.IoError } { std.sys.Fs.mmap_ro_fd(fd)? }
+    fn mmap_shm_ro_fd(fd: std.os.Fd) -> std.SharedReadMap fails { std.sys.IoError } { std.sys.Fs.mmap_shm_ro_fd(fd)? }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Fs.close(move fd)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { std.sys.Fs.write_all(fd, bytes)? }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Fs.write_at(fd, at, bytes)? }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { std.sys.Fs.truncate(fd, len)? }
+    /// A descriptor doesn't tell which rule opened it, and this works on one that can only read.
+    fn set_times_fd(_fd: std.os.Fd, _atime: std.sys.FileTime, _mtime: std.sys.FileTime) fails { std.sys.IoError } { fail refused("") }
+    fn symlink(_target: str, link: str) fails { std.sys.IoError } { fail refused(link) }
+}

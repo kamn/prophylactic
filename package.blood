@@ -1,7 +1,7 @@
 /// Layers that narrow the standard services before other code gets them.
 Package {
     name: "prophylactic"
-    version: "0.0.1"
+    version: "0.0.2"
     caps: [.Fs, .Net, .Process, .Env]
     test_caps: [.Fs, .Net, .Process, .Env]
 }

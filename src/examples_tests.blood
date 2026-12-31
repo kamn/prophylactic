@@ -62,6 +62,24 @@ test "Folder" {
     }
 }
 
+test "Files" {
+    provide { std.sys.MemFs() } {
+        disk()?
+        std.sys.Fs.write("/home/theme.txt", bytes("dark"))?
+        assert plugin("/home/theme.txt") == "dark"
+        assert save("/work/new.txt") == "saved"
+        assert plugin("/home/key") == "secret"
+        assert save("/home/theme.txt") == "saved"
+        std.sys.Fs.write("/home/theme.txt", bytes("dark"))?
+        provide { prophylactic.Files([prophylactic.reads("/home/theme.txt"), prophylactic.writes("/work")]) } {
+            assert plugin("/home/theme.txt") == "dark"
+            assert save("/work/new.txt") == "saved"
+            assert save("/home/theme.txt") == "refused: Permission denied"
+            assert plugin("/home/key") == "refused: Permission denied"
+        }
+    }
+}
+
 test "ReadOnly" {
     provide { std.sys.MemFs() } {
         disk()?

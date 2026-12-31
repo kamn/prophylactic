@@ -78,21 +78,23 @@ priv fn within(base: str, real: str, asked: str) -> str fails { std.sys.IoError 
 
 /// Where `path` leads, with every link followed. Any failure is the same refusal, so that nobody learns
 /// what is outside.
-priv fn target(base: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let real: str = std.sys.Fs.resolve(path) catch { _ => fail refused(path) }
-    within(base, real, path)?
+priv fn follow(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.resolve(path) catch { _ => fail refused(path) }
 }
 
 /// The entry `path` itself: a link at its end is not followed, all links before it are.
-priv fn entry(base: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn place(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let flavor: std.path.PathFlavor = std.path.host_flavor()
     let leaf: str = std.path.file_name_in(flavor, path) ?? ""
     // also for `.` and `..`, which are no file name
-    if leaf == "" { return target(base, path)? }
+    if leaf == "" { return follow(path)? }
     let up: str = std.path.parent_in(flavor, path) ?? ""
-    let dir: str = std.sys.Fs.resolve(if up == "" { "." } else { up }) catch { _ => fail refused(path) }
-    within(base, std.path.join_in(flavor, dir, leaf), path)?
+    std.path.join_in(flavor, follow(if up == "" { "." } else { up }) catch { _ => fail refused(path) }, leaf)
 }
+
+priv fn target(base: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { within(base, follow(path)?, path)? }
+
+priv fn entry(base: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { within(base, place(path)?, path)? }
 
 /// As `entry`, but not the folder itself, which can't be renamed or removed.
 priv fn inner_entry(base: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -106,13 +108,17 @@ priv fn utf8(path: std.path.OsPath) -> str fails { std.sys.IoError } {
 }
 
 /// Opens that fail on a link at the end must still see that link.
-priv fn to_open(base: str, path: str, how: std.sys.OpenHow) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn sees_link(how: std.sys.OpenHow) -> bool {
     match how {
         .ReadNonBlockNoFollow | .WriteOnlyNoFollow | .ReadWriteCreateNoFollow | .ReadWriteNoFollow
-            | .CreateNew | .ReadWriteCreateNew => entry(base, path)?,
+            | .CreateNew | .ReadWriteCreateNew => true,
         .Read | .ReadNonBlock | .WriteOnly | .ReadWrite | .ReadWriteCreate | .ReadCreate | .Truncate | .Append
-            | .ReadWriteCreateTrunc => target(base, path)?,
+            | .ReadWriteCreateTrunc => false,
     }
+}
+
+priv fn to_open(base: str, path: str, how: std.sys.OpenHow) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if sees_link(how) { entry(base, path)? } else { target(base, path)? }
 }
 
 priv fn folder(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
