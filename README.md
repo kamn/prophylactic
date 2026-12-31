@@ -13,6 +13,26 @@ the code you call gets only what you allow. That code needs no change: it still 
 > - [#6741](https://github.com/anomalyco/blood/issues/6741): safe opening inside a folder, which would close the race in `Folder`
 > - [#4859](https://github.com/anomalyco/blood/issues/4859): a workspace package without `caps` gets everything
 
+Say `plugin` is code that someone else wrote. It reads the file that you name:
+
+```blood
+// Without protection
+plugin("/work/notes.txt")         // buy milk
+plugin("/home/key")               // secret
+plugin("/work/../home/key")       // secret
+plugin("/work/innocent.txt")      // secret (it's a link to /home/key)
+
+// With it
+provide { prophylactic.Folder("/work") } {
+    plugin("/work/notes.txt")     // buy milk
+    plugin("/home/key")           // refused: Permission denied
+    plugin("/work/../home/key")   // refused: Permission denied
+    plugin("/work/innocent.txt")  // refused: Permission denied
+}
+```
+
+[More examples](https://kamn.github.io/prophylactic/): files, variables, sites, programs and your own effects, each with and without protection.
+
 > **Warning: there are ways around it.**
 >
 > - **C code.** Code that calls C (`allow_ffi`) doesn't go through effects, so no layer here sees it. Don't allow it for code that you don't trust.
@@ -21,19 +41,7 @@ the code you call gets only what you allow. That code needs no change: it still 
 >
 > [The full list](#what-they-dont-stop)
 
-```blood
-provide { prophylactic.Folder("/work"), prophylactic.Vars(["HOME"]), prophylactic.Sites([prophylactic.site("api.github.com", 443)]) } {
-    plugin.run()?
-}
-```
-
-[More examples](https://kamn.github.io/prophylactic/), each with and without protection.
-
-Or take away all but reading files:
-
-```blood
-provide { prophylactic.Locked } { plugin.run()? }
-```
+## The layers
 
 | Layer | Allows |
 |---|---|
