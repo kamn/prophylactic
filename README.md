@@ -11,7 +11,7 @@ provide { prophylactic.Folder("/work"), prophylactic.Vars(["HOME"]), prophylacti
 }
 ```
 
-[More examples](docs/index.html), each with and without protection.
+[More examples](https://kamn.github.io/prophylactic/), each with and without protection.
 
 Or take away all but reading files:
 
