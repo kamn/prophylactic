@@ -1,0 +1,63 @@
+/// `@derive(prophylactic.Wrap)`: a guarded layer for a service of your own.
+namespace prophylactic
+
+/// A guard said no to `call`.
+@derive(Eq, Show)
+pub struct Refused { pub call: str }
+
+/// Asked before each call that a derived `Guarded` layer passes on. `call` is `Service.operation`.
+/// Write a layer for it to decide in your own way.
+pub service Guard {
+    fn check(call: str) fails { Refused };
+}
+
+/// Only the calls in `calls`, such as `Payments.balance`.
+pub layer Only(calls: Vec<str>): Guard {
+    fn check(call: str) fails { Refused } { if !calls.contains(call) { fail Refused { call: call.clone() } } }
+}
+
+/// On a service `S`, writes `layer S.Guarded: S needs { S, prophylactic.Guard }`.
+/// Each operation asks `Guard` first, so each must have `prophylactic.Refused` in its `fails`.
+/// An operation without it doesn't compile: nothing passes unasked.
+@deriver(prophylactic.derive_wrap, outputs: ["layer {T}.Guarded"], uses: [Guard, Refused])
+pub trait Wrap {}
+
+pub fn derive_wrap(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { wrap_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn wrap_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let guard = std.meta.declared_use(s, "prophylactic.Guard")?
+    let refused = std.meta.declared_use(s, "prophylactic.Refused")?
+    let info = std.meta.def_info(s, s.target)
+    match info.shape {
+        .Service { ops, mounts, .. } => {
+            if !mounts.is_empty() { fail std.meta.Refused { field: mounts[0].name.clone(), reason: "prophylactic.Wrap can't guard a service inside a service" } }
+            let b = std.meta.builder(s)
+            let bodies: Vec<std.meta.ImplFn> = []
+            for op in ops {
+                if !op.sig.fails.any(|e| e.id == refused.id) {
+                    fail std.meta.Refused { field: op.sig.name.clone(), reason: "add prophylactic.Refused to its fails, or a guard can't say no to it" }
+                }
+                let name = std.meta.str_lit(mut b, "${info.name}.${op.sig.name}")
+                let ask = wrap_call(mut b, guard, "check", [std.meta.read_arg(name)])
+                let args: Vec<std.meta.CallArg> = []
+                for i in 0..op.sig.params.len() {
+                    args.push(std.meta.CallArg { convention: op.sig.params[i].convention, value: std.meta.param(mut b, i.to_u32()) })
+                }
+                let pass = wrap_call(mut b, s.target, op.sig.name, move args)
+                let body = std.meta.block_tail(mut b, [ask], pass)
+                bodies.push(std.meta.ImplFn { name: op.sig.name.clone(), overflow: .Default, body })
+            }
+            let own = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+            let asks = std.meta.push_ty(mut b, .Named { def: guard, args: [] })
+            std.meta.items(b, [std.meta.Item.Layer { name: "${info.name}.Guarded", params: [], needs: [own, asks], ops: bodies }])
+        }
+        _ => fail std.meta.Refused { field: "", reason: "prophylactic.Wrap is for a service" },
+    }
+}
+
+priv fn wrap_call(mut b: std.meta.Builder, on: std.meta.Def, op: str, move args: Vec<std.meta.CallArg>) -> std.meta.Expr {
+    let call = std.meta.push_expr(mut b, .Call { callee: on, type_args: [], has_member: true, member: op.clone(), args })
+    std.meta.push_expr(mut b, .Propagate { value: call })
+}

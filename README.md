@@ -3,13 +3,15 @@
 Protection for when you run code you don't fully trust. `prophylactic` has Blood layers that narrow `Fs`, `Env`, `Net`, `Dns`, `Unix` and `Process`, so
 the code you call gets only what you allow. That code needs no change: it still asks for `needs { std.sys.Fs }`.
 
-**Version 0.1, on a pre-alpha language.** Nobody but its author has reviewed it.
+**Version 0.0.1, on a pre-alpha language.** Nobody but its author has reviewed it.
 
 ```blood
 provide { prophylactic.Folder("/work"), prophylactic.Vars(["HOME"]), prophylactic.Sites([prophylactic.site("api.github.com", 443)]) } {
     plugin.run()?
 }
 ```
+
+[More examples](docs/index.html), each with and without protection.
 
 Or take away all but reading files:
 
@@ -32,10 +34,20 @@ A name that `Sites` doesn't have is a `DnsError.NotFound`, and a hidden variable
 
 No layer ends in `..`, which would let through each operation that it forgot.
 
+## Your own effects
+
+Put `@derive(prophylactic.Wrap)` on a service of yours, and each call asks a guard first:
+
+```blood
+provide { Bank, prophylactic.Only(["Payments.balance"]), Payments.Guarded } { plugin.run() }
+```
+
+[How to wrap an effect](WRAPPING.md) has the rest: guards of your own, layers by hand, and what to test. It is written so that you can give it to an agent.
+
 ## Install
 
 ```sh
-blood pkg add github:kamn/prophylactic@v0.1.0 --caps Fs,Net,Process,Env
+blood pkg add github:kamn/prophylactic@v0.0.1 --caps Fs,Net,Process,Env
 ```
 
 The layers of a service need its capability, also when you don't use them all.

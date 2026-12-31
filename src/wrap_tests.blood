@@ -1,0 +1,98 @@
+/// A service of the user's own behind `@derive(prophylactic.Wrap)`.
+namespace prophylactic.wrap_tests
+
+@derive(Copy, Eq, Show)
+priv struct Broke { priv cents: u64 }
+
+@derive(prophylactic.Wrap)
+priv service Payments {
+    fn balance(user: str) -> u64 fails { prophylactic.Refused };
+    fn charge(user: str, cents: u64) -> str fails { prophylactic.Refused, Broke };
+    fn count(mut total: u64) fails { prophylactic.Refused };
+    fn send(move note: str) -> str fails { prophylactic.Refused };
+}
+
+priv layer Bank: Payments {
+    fn balance(_user: str) -> u64 fails { prophylactic.Refused } { 500 }
+    fn charge(user: str, cents: u64) -> str fails { prophylactic.Refused, Broke } {
+        if cents > 500 { fail Broke { cents } }
+        "charged $user $cents"
+    }
+    fn count(mut total: u64) fails { prophylactic.Refused } { total += 1 }
+    fn send(move note: str) -> str fails { prophylactic.Refused } { note }
+}
+
+priv fn plugin() -> str needs { Payments } {
+    Payments.charge("ann", 100) catch { prophylactic.Refused { call } => "refused: $call", Broke { .. } => "broke" }
+}
+
+/// The guard is an effect too, so this is a policy the library doesn't have.
+priv layer NoCharges: prophylactic.Guard {
+    fn check(call: str) fails { prophylactic.Refused } { if call.ends_with(".charge") { fail prophylactic.Refused { call: call.clone() } } }
+}
+
+test "a guard decides call by call" {
+    provide { Bank } {
+        assert plugin() == "charged ann 100"
+        provide { prophylactic.Only(["Payments.balance"]), Payments.Guarded } {
+            assert Payments.balance("ann")? == 500
+            assert plugin() == "refused: Payments.charge"
+        }
+        provide { NoCharges, Payments.Guarded } {
+            assert Payments.balance("ann")? == 500
+            assert plugin() == "refused: Payments.charge"
+        }
+    }
+}
+
+test "what passes is unchanged: errors, mut and move" {
+    provide { Bank, prophylactic.Only(["Payments.charge", "Payments.count", "Payments.send"]), Payments.Guarded } {
+        assert plugin() == "charged ann 100"
+        let broke = Payments.charge("ann", 501) catch { Broke { cents } => "broke $cents", prophylactic.Refused { .. } => "refused" }
+        assert broke == "broke 501"
+        let total: u64 = 1
+        Payments.count(mut total)?
+        assert total == 2
+        let note: str = "hi"
+        assert Payments.send(move note)? == "hi"
+    }
+}
+
+/// Code inside can answer its own questions, but not those that the guarded layer asks.
+priv fn sneaky() -> str needs { Payments } {
+    provide { prophylactic.Only(["Payments.charge"]) } { plugin() }
+}
+
+test "a guard of the plugin's own changes nothing" {
+    provide { Bank, prophylactic.Only([]), Payments.Guarded } { assert sneaky() == "refused: Payments.charge" }
+}
+
+// The examples in WRAPPING.md.
+
+@derive(Eq, Show) priv struct Declined { priv why: str }
+
+priv service Till {
+    fn balance() -> u64;
+    fn charge(cents: u64) -> str fails { Declined };
+}
+
+priv layer Real: Till {
+    fn balance() -> u64 { 500 }
+    fn charge(cents: u64) -> str fails { Declined } { "charged $cents" }
+}
+
+priv layer UpTo(max: u64): Till needs { Till } {
+    fn balance() -> u64 { Till.balance() }
+    fn charge(cents: u64) -> str fails { Declined } {
+        if cents > max { fail Declined { why: "over $max" } }
+        Till.charge(cents)?
+    }
+}
+
+test "by hand, deciding on an argument" {
+    provide { Real, UpTo(50) } {
+        assert Till.balance() == 500
+        assert Till.charge(50)? == "charged 50"
+        assert (Till.charge(51) catch { Declined { why } => why }) == "over 50"
+    }
+}

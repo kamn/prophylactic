@@ -1,0 +1,152 @@
+/// The examples of docs/index.html, so that each of them is known to work.
+namespace examples
+
+priv fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// Written by someone else. It asks for the disk, and nothing in it knows about guards.
+priv fn plugin(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => "refused: ${kind.message()}",
+        std.Malformed { .. } => "not text",
+    }
+}
+
+priv fn save(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, bytes("new"))?; "saved" } catch { std.sys.IoError { kind, .. } => "refused: ${kind.message()}" }
+}
+
+priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    cmd.args = args.clone()
+    try { std.sys.Process.run_status(cmd)?.stdout } catch { std.sys.IoError { kind, .. } => "refused: ${kind.message()}" }
+}
+
+priv fn connect(host: str, port: u16) -> str needs { std.sys.Net, std.sys.Dns } {
+    try {
+        let ip: str = std.sys.Dns.resolve(host)?[0].clone()
+        let addr: std.sys.SocketAddr = std.sys.SocketAddr.parse_ip(ip, port)?
+        std.sys.Net.close(std.sys.Net.connect(addr, .None)?)?
+        "connected"
+    } catch {
+        std.sys.IoError { kind, .. } => "refused: ${kind.message()}",
+        std.Malformed { .. } => "no address",
+        std.sys.DnsError.NotFound { .. } => "no such host",
+        std.sys.DnsError.InvalidHost { .. } | std.sys.DnsError.TemporaryFailure { .. } | std.sys.DnsError.ServerFailure { .. }
+            | std.sys.DnsError.OutOfMemory { .. } | std.sys.DnsError.Platform { .. } => "lookup failed",
+    }
+}
+
+priv fn disk() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work")?
+    std.sys.Fs.make_dir_all("/home")?
+    std.sys.Fs.write("/work/notes.txt", bytes("buy milk"))?
+    std.sys.Fs.write("/home/key", bytes("secret"))?
+    std.sys.Fs.symlink("/home/key", "/work/innocent.txt")?
+}
+
+test "Folder" {
+    provide { std.sys.MemFs() } {
+        disk()?
+        assert plugin("/work/notes.txt") == "buy milk"
+        assert save("/work/new.txt") == "saved"
+        assert plugin("/home/key") == "secret"
+        assert plugin("/work/../home/key") == "secret"
+        assert plugin("/work/innocent.txt") == "secret"
+        provide { prophylactic.Folder("/work") } {
+            assert plugin("/work/notes.txt") == "buy milk"
+            assert save("/work/new.txt") == "saved"
+            assert plugin("/home/key") == "refused: Permission denied"
+            assert plugin("/work/../home/key") == "refused: Permission denied"
+            assert plugin("/work/innocent.txt") == "refused: Permission denied"
+        }
+    }
+}
+
+test "ReadOnly" {
+    provide { std.sys.MemFs() } {
+        disk()?
+        assert plugin("/work/notes.txt") == "buy milk"
+        assert save("/work/new.txt") == "saved"
+        provide { prophylactic.ReadOnly } {
+            assert plugin("/work/notes.txt") == "buy milk"
+            assert save("/work/new.txt") == "refused: Permission denied"
+        }
+    }
+}
+
+test "Both" {
+    provide { std.sys.MemFs() } {
+        disk()?
+        assert plugin("/work/notes.txt") == "buy milk"
+        assert plugin("/home/key") == "secret"
+        assert save("/work/new.txt") == "saved"
+        provide { prophylactic.Folder("/work"), prophylactic.ReadOnly } {
+            assert plugin("/work/notes.txt") == "buy milk"
+            assert plugin("/home/key") == "refused: Permission denied"
+            assert save("/work/new.txt") == "refused: Permission denied"
+        }
+    }
+}
+
+test "Vars" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("API_TOKEN", "hunter2")
+        assert std.sys.Env.var("HOME") == .Some("/home")
+        assert std.sys.Env.var("API_TOKEN") == .Some("hunter2")
+        provide { prophylactic.Vars(["HOME"]) } {
+            assert std.sys.Env.var("HOME") == .Some("/home")
+            assert std.sys.Env.var("API_TOKEN") == .None
+        }
+    }
+}
+
+test "Sites" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        let server: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move server)
+        let second: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move second)
+        let port: u16 = std.sys.Net.local_port(server)?
+        let other: u16 = std.sys.Net.local_port(second)?
+        std.sys.DnsTable.set("api.example.com", ["127.0.0.1"])
+        std.sys.DnsTable.set("evil.example.com", ["127.0.0.1"])
+        assert connect("api.example.com", port) == "connected"
+        assert connect("api.example.com", other) == "connected"
+        assert connect("evil.example.com", port) == "connected"
+        provide { prophylactic.Sites([prophylactic.site("api.example.com", port)]) } {
+            assert connect("api.example.com", port) == "connected"
+            assert connect("api.example.com", other) == "refused: Permission denied"
+            assert connect("evil.example.com", port) == "no such host"
+        }
+    }
+}
+
+test "Programs" {
+    provide { std.sys.SystemProcess } {
+        assert run("/usr/bin/env", []).contains("PATH=")
+        assert run("/bin/sh", ["-c", "echo hi"]) == "hi\n"
+        provide { prophylactic.Programs(["/usr/bin/env"], ["LANG=C"]) } {
+            assert run("/usr/bin/env", []) == "LANG=C\n"
+            assert run("/bin/sh", ["-c", "echo hi"]) == "refused: Permission denied"
+        }
+    }
+}
+
+test "Locked" {
+    provide { std.sys.MemFs(), std.sys.Env.Test, std.sys.SystemProcess } {
+        disk()?
+        std.sys.Env.Test.set("API_TOKEN", "hunter2")
+        assert plugin("/work/notes.txt") == "buy milk"
+        assert save("/work/new.txt") == "saved"
+        assert std.sys.Env.var("API_TOKEN") == .Some("hunter2")
+        assert run("/bin/sh", ["-c", "echo hi"]) == "hi\n"
+        provide { prophylactic.Locked } {
+            assert plugin("/work/notes.txt") == "buy milk"
+            assert save("/work/new.txt") == "refused: Permission denied"
+            assert std.sys.Env.var("API_TOKEN") == .None
+            assert run("/bin/sh", ["-c", "echo hi"]) == "refused: Permission denied"
+            assert (try std.sys.Dns.resolve("api.example.com")) is .Err
+        }
+    }
+}
