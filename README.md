@@ -64,7 +64,7 @@ For hostile programs, use a sandbox of the operating system as well.
 blood check && blood test && blood lint
 ```
 
-Tested on macOS. Not yet on Linux, and on Windows neither: its special paths deserve a look first.
+Tested on Linux and macOS with each push. Not on Windows: its special paths deserve a look first.
 
 ## Others
 
