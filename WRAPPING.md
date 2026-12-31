@@ -81,3 +81,5 @@ Then break the layer on purpose, one check at a time. A test must fail each time
 - Code that can build the real layer itself doesn't need yours. Keep the real layer private, or its package without the capability (`caps: []`).
 - Code that got hold of a value before, such as an open file, keeps it.
 - C code (`allow_ffi`) goes around every layer.
+- A layer limits what is built on top of it. Something that was built before, such as a web client, still uses the real service. It also follows
+  redirects to places that you didn't allow. Put your layer first, and build the client inside.

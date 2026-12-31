@@ -3,7 +3,23 @@
 Protection for when you run code you don't fully trust. `prophylactic` has Blood layers that narrow `Fs`, `Env`, `Net`, `Dns`, `Unix` and `Process`, so
 the code you call gets only what you allow. That code needs no change: it still asks for `needs { std.sys.Fs }`.
 
+> **Want this in Blood itself?** So do we. We hope that this can be merged into the language one day. Until then it is a separate library, and this
+> is our wish, not a plan of the Blood team. If you want it too, please upvote these tickets, and comment if you have a use for it:
+>
+> - [#4311](https://github.com/anomalyco/blood/issues/4311): layers that limit files to a list, and the web client to listed hosts
+> - [#13121](https://github.com/anomalyco/blood/issues/13121): file access that is limited to one folder
+> - [#6741](https://github.com/anomalyco/blood/issues/6741): safe opening inside a folder, which would close the race in `Folder`
+> - [#4859](https://github.com/anomalyco/blood/issues/4859): a workspace package without `caps` gets everything
+
 **Version 0.0.1, on a pre-alpha language.** Nobody but its author has reviewed it.
+
+> **Warning: there are ways around it.**
+>
+> - **C code.** Code that calls C (`allow_ffi`) doesn't go through effects, so no layer here sees it. Don't allow it for code that you don't trust.
+> - **Redirects.** An allowed site can send a web client on to another site. `Sites` stops that only if the client is set up *inside* it. A client that you
+>   made before goes wherever it is sent. And an allowed site can always pass on what it gets.
+>
+> [The full list](#what-they-dont-stop)
 
 ```blood
 provide { prophylactic.Folder("/work"), prophylactic.Vars(["HOME"]), prophylactic.Sites([prophylactic.site("api.github.com", 443)]) } {
@@ -63,6 +79,15 @@ Checked with Blood 0.0.28, by trying it:
 | Package in your workspace without a `caps` line | **Yes. Write `caps: []` in it.** |
 
 - **C code.** A package with `allow_ffi` can do anything.
+- **A web client from outside.** `Sites` limits connections. Write it before the client, in the same `provide`:
+
+  ```blood
+  provide { prophylactic.Sites([prophylactic.site("api.example.com", 443)]), http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
+      plugin.run()
+  }
+  ```
+
+  Tried with `http.ClientFetch`: a redirect to another name, port or address was refused. With the client outside of `Sites`, nothing was.
 - **Services not in the table.** If the code needs `std.sys.Tty` or `std.sys.Signals`, for example, it gets what you have.
 - **Races.** `Folder` checks a path and then uses it. Another process can swap a folder for a link in between.
 - **Allowed programs.** `Programs(["/bin/sh"], [])` allows everything. The files and network of a program are not limited.
@@ -82,14 +107,8 @@ blood check && blood test && blood lint
 On Linux, install `clang`, `lld` and `musl-dev` first. GitHub runs the same three commands on one Linux machine with each push.
 Version 0.0.1 also passed on a Mac and on Linux for ARM. Nobody has tried Windows: its special paths deserve a look first.
 
-## The hope
-
-We hope that this can become part of Blood itself one day: guards for the standard services in `std`, and a derive like `Wrap` for everyone's own.
-Until then it is a separate library. This is our wish, not a plan of the Blood team.
-
 ## Others
 
 `ReadOnly` follows the layers inside [bloodlet](https://github.com/codeatspeed/bloodlet) and
 [Norma](https://github.com/veritaswiki/Norma). [uq](https://github.com/kaumnen/uq) has a folder jail without the race, for reading.
 [blood-fault](https://github.com/ibraschwan/blood-fault) wraps `Fs` to make it fail in tests.
-Blood may get a folder handle of its own: [#13121](https://github.com/anomalyco/blood/issues/13121).
