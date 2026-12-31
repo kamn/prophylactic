@@ -13,8 +13,6 @@ the code you call gets only what you allow. That code needs no change: it still 
 > - [#6741](https://github.com/anomalyco/blood/issues/6741): safe opening inside a folder, which would close the race in `Folder`
 > - [#4859](https://github.com/anomalyco/blood/issues/4859): a workspace package without `caps` gets everything
 
-**Version 0.0.2, on a pre-alpha language.** Nobody but its author has reviewed it.
-
 > **Warning: there are ways around it.**
 >
 > - **C code.** Code that calls C (`allow_ffi`) doesn't go through effects, so no layer here sees it. Don't allow it for code that you don't trust.
