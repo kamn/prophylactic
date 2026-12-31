@@ -144,8 +144,8 @@ test "Programs" {
     provide { std.sys.SystemProcess } {
         assert run("/usr/bin/env", []).contains("PATH=")
         assert run("/bin/sh", ["-c", "echo hi"]) == "hi\n"
-        provide { prophylactic.Programs(["/usr/bin/env"], ["LANG=C"]) } {
-            assert run("/usr/bin/env", []) == "LANG=C\n"
+        provide { prophylactic.Programs(["/usr/bin/env"], ["COLOR=red"]) } {
+            assert run("/usr/bin/env", []) == "COLOR=red\n"
             assert run("/bin/sh", ["-c", "echo hi"]) == "refused: Permission denied"
         }
     }

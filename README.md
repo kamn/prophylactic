@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="96" alt="">
+
 # prophylactic
 
 Protection for when you run code you don't fully trust. `prophylactic` has Blood layers that narrow `Fs`, `Env`, `Net`, `Dns`, `Unix` and `Process`, so
