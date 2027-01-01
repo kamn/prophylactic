@@ -79,7 +79,7 @@ The layers of a service need its capability, also when you don't use them all.
 
 ## What they don't stop
 
-Checked with Blood 0.0.28, by trying it:
+Checked with Blood 0.0.30, by trying it:
 
 | Code you call | Can it provide the real disk itself? |
 |---|---|
@@ -106,7 +106,7 @@ For hostile programs, use a sandbox of the operating system as well.
 
 ## Test it yourself
 
-It is a library, so there is nothing to build or release. With [Blood](https://blood-lang.org) 0.0.28:
+It is a library, so there is nothing to build or release. With [Blood](https://blood-lang.org) 0.0.30:
 
 ```sh
 git clone https://github.com/kamn/prophylactic && cd prophylactic

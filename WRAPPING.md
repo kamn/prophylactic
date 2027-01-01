@@ -1,6 +1,6 @@
 # Wrap an effect of your own
 
-A guide for agents, and for people. Checked with Blood 0.0.28. The code here is in `src/wrap_tests.blood`.
+A guide for agents, and for people. Checked with Blood 0.0.30. The code here is in `src/wrap_tests.blood`.
 
 A wrapping layer provides a service and needs the same service: `layer X: S needs { S }`. Code inside `provide { X }` still asks for `needs { S }` and
 doesn't change. Each of its calls reaches your layer first.
